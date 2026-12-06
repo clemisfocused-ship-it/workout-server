@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
+    />
+    <title>WORKOUT</title>
+    <meta
+      name="description"
+      content="WORKOUT — suivi d’entraînement personnel. Track · Improve · Repeat."
+    />
+    <meta name="theme-color" content="#0A0A0A" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="format-detection" content="telephone=no" />
+
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/icon-32.png?v=2" />
+    <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png?v=2" />
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png?v=2" />
+    <link rel="apple-touch-icon" sizes="167x167" href="assets/icons/icon-167.png?v=2" />
+    <link rel="apple-touch-icon" sizes="152x152" href="assets/icons/icon-152.png?v=2" />
+    <link rel="apple-touch-icon" sizes="120x120" href="assets/icons/icon-120.png?v=2" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="WORKOUT" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="WORKOUT" />
+
+    <link
+      rel="preload"
+      href="assets/fonts/inter-latin-var.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="assets/css/app.css" />
+    <link rel="stylesheet" href="assets/css/charte.css" />
+
+    <style>
+      html,
+      body {
+        background: #0a0a0a;
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <main class="view">
+        </main>
+    </div>
+    <div id="overlay-root"></div>
+    <noscript>
+      <div style="padding: 24px; color: #fff; font-family: sans-serif">
+        WORKOUT a besoin de JavaScript pour fonctionner. Active JavaScript dans Safari puis
+        recharge la page.
+      </div>
+    </noscript>
+    <script>
+      /* iOS : pas de zoom au pincement ni au double-tap, comme une app native */
+      ["gesturestart", "gesturechange", "gestureend"].forEach(function (n) {
+        document.addEventListener(n, function (e) { e.preventDefault(); });
+      });
+    </script>
+    <script type="module" src="js/main.js"></script>
+  </body>
+</html>
