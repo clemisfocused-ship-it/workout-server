@@ -1,0 +1,18 @@
+{
+  "name": "workout-push",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Service Web Push et rappels programmés pour WORKOUT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "vapid": "web-push generate-vapid-keys"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}
