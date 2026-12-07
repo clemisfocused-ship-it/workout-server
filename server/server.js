@@ -31,7 +31,10 @@ const UPSTASH_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
 const USE_REDIS = Boolean(UPSTASH_URL && UPSTASH_TOKEN);
 const DATA_FILE = path.join(__dirname, 'data', 'subscriptions.json');
 const REDIS_KEY = 'workout:subscriptions';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
+// Amis : adresse et clé publique Supabase (non secrètes).
+const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://zjjfvifvxlybouwtpxqq.supabase.co').replace(/\/+$/, '');
+const SUPABASE_KEY = (process.env.SUPABASE_KEY || 'sb_publishable_ulZ2u7F4sXcltN91pItmlw_Svs53cFf').trim();
 const MAX_BODY = 256 * 1024;
 const REMINDER_GRACE_MINUTES = 10;
 
@@ -52,7 +55,7 @@ try {
  * Persistance
  * ------------------------------------------------------------------------ */
 
-let state = { subscriptions: {} };
+let state = { subscriptions: {}, friendNotified: {} };
 let writeChain = Promise.resolve();
 let isChecking = false;
 
@@ -114,6 +117,10 @@ function normalizeState(candidate) {
     subscriptions:
       candidate.subscriptions && typeof candidate.subscriptions === 'object'
         ? candidate.subscriptions
+        : {},
+    friendNotified:
+      candidate.friendNotified && typeof candidate.friendNotified === 'object'
+        ? candidate.friendNotified
         : {},
   };
 }
@@ -435,6 +442,68 @@ async function sendPush(subscription, payload) {
 }
 
 /* --------------------------------------------------------------------------
+ * Amis
+ * ------------------------------------------------------------------------ */
+
+async function supabaseGet(pathname, accessToken) {
+  const response = await fetch(`${SUPABASE_URL}${pathname}`, {
+    headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${accessToken}` },
+  });
+  return response.ok ? response.json() : null;
+}
+
+async function supabaseUserId(accessToken) {
+  if (typeof accessToken !== 'string' || !accessToken || accessToken.length > 4000) return null;
+  const user = await supabaseGet('/auth/v1/user', accessToken);
+  return user?.id || null;
+}
+
+/**
+ * Prévient l'autre personne : demande que j'ai envoyée, ou demande que je viens
+ * d'accepter. Les liens sont relus dans Supabase avec mes propres droits.
+ */
+async function sendFriendEvents(userId, accessToken) {
+  const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  const links = await supabaseGet(
+    `/rest/v1/friendships?select=id,requester,addressee,status&created_at=gte.${since}`,
+    accessToken,
+  );
+  if (!Array.isArray(links)) return 0;
+  const events = [];
+  for (const link of links) {
+    if (link.status === 'pending' && link.requester === userId) {
+      events.push({ key: `${link.id}:pending`, to: link.addressee, kind: 'request' });
+    } else if (link.status === 'accepted' && link.addressee === userId) {
+      events.push({ key: `${link.id}:accepted`, to: link.requester, kind: 'accepted' });
+    }
+  }
+  const pending = events.filter((event) => !state.friendNotified[event.key]);
+  if (!pending.length) return 0;
+  const me = await supabaseGet(`/rest/v1/profiles?id=eq.${userId}&select=name`, accessToken);
+  const name = String(me?.[0]?.name || '').slice(0, 40) || 'Quelqu’un';
+  let sent = 0;
+  for (const event of pending) {
+    for (const [endpoint, record] of Object.entries(state.subscriptions)) {
+      if (record.userId !== event.to) continue;
+      const result = await sendPush(record.subscription, {
+        title: event.kind === 'request' ? 'Nouvelle demande d’ami 👋' : 'Demande acceptée 💪',
+        body: event.kind === 'request' ? `${name} veut t’ajouter sur WORKOUT.` : `${name} est maintenant ton ami.`,
+        tag: `workout-friend-${event.key}`,
+        url: './#/friends',
+      });
+      if (result.ok) {
+        state.friendNotified[event.key] = Date.now();
+        sent += 1;
+      } else if (result.statusCode === 404 || result.statusCode === 410) {
+        delete state.subscriptions[endpoint];
+      }
+    }
+  }
+  await persist();
+  return sent;
+}
+
+/* --------------------------------------------------------------------------
  * Planificateur
  * ------------------------------------------------------------------------ */
 
@@ -592,6 +661,7 @@ async function handleRequest(req, res) {
         updatedAt: new Date().toISOString(),
         sentKeys: Array.isArray(existing?.sentKeys) ? existing.sentKeys : [],
         lastSentAt: existing?.lastSentAt || null,
+        userId: existing?.userId || null,
         platform: typeof body.platform === 'string' ? body.platform.slice(0, 40) : 'web',
         appVersion:
           typeof body.appVersion === 'string' ? body.appVersion.slice(0, 30) : undefined,
@@ -612,6 +682,38 @@ async function handleRequest(req, res) {
         ok: true,
         subscriptions: Object.keys(state.subscriptions).length,
       });
+      return;
+    }
+
+    if (pathname === '/api/link-account') {
+      const record = state.subscriptions[body?.endpoint];
+      if (!record) {
+        sendJson(res, 404, { ok: false, code: 'no-subscription', message: 'Abonnement introuvable.' });
+        return;
+      }
+      if (body.unlink) {
+        record.userId = null;
+      } else {
+        const userId = await supabaseUserId(body.accessToken);
+        if (!userId) {
+          sendJson(res, 401, { ok: false, message: 'Session expirée.' });
+          return;
+        }
+        record.userId = userId;
+      }
+      await persist();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (pathname === '/api/friend-event') {
+      const userId = await supabaseUserId(body?.accessToken);
+      if (!userId) {
+        sendJson(res, 401, { ok: false, message: 'Session expirée.' });
+        return;
+      }
+      const sent = await sendFriendEvents(userId, body.accessToken);
+      sendJson(res, 200, { ok: true, sent });
       return;
     }
 
