@@ -13,6 +13,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import webpush from 'web-push';
+import { IMPORT_MAX_BYTES, importAllowed, importConfigured, importProgram } from './import-ai.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 loadDotEnv();
@@ -31,7 +32,8 @@ const UPSTASH_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
 const USE_REDIS = Boolean(UPSTASH_URL && UPSTASH_TOKEN);
 const DATA_FILE = path.join(__dirname, 'data', 'subscriptions.json');
 const REDIS_KEY = 'workout:subscriptions';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
+const IMPORT_BODY_LIMIT = Math.ceil(IMPORT_MAX_BYTES * 1.4);
 // Amis : adresse et clé publique Supabase (non secrètes).
 const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://zjjfvifvxlybouwtpxqq.supabase.co').replace(/\/+$/, '');
 const SUPABASE_KEY = (process.env.SUPABASE_KEY || 'sb_publishable_ulZ2u7F4sXcltN91pItmlw_Svs53cFf').trim();
@@ -184,13 +186,13 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function readJson(req) {
+function readJson(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
+      if (size > limit) {
         reject(Object.assign(new Error('Corps de requête trop volumineux.'), { status: 413 }));
         req.destroy();
         return;
@@ -619,6 +621,7 @@ async function handleRequest(req, res) {
       subscriptions: Object.keys(state.subscriptions).length,
       scheduler: true,
       vapidPublicKey: VAPID_PUBLIC_KEY,
+      programImport: importConfigured(),
       now: new Date().toISOString(),
     });
     return;
@@ -635,9 +638,25 @@ async function handleRequest(req, res) {
     }
     let body;
     try {
-      body = await readJson(req);
+      body = await readJson(req, pathname === '/api/import-program' ? IMPORT_BODY_LIMIT : MAX_BODY);
     } catch (error) {
       sendJson(res, error.status || 400, { ok: false, message: error.message });
+      return;
+    }
+
+    if (pathname === '/api/import-program') {
+      const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+      const refusal = importConfigured() ? importAllowed(ip) : '';
+      if (refusal) {
+        sendJson(res, 429, { ok: false, message: refusal });
+        return;
+      }
+      try {
+        const { program, model } = await importProgram(body);
+        sendJson(res, 200, { ok: true, program, model });
+      } catch (error) {
+        sendJson(res, error.status || 500, { ok: false, message: error.message || 'Import impossible.' });
+      }
       return;
     }
 

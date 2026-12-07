@@ -192,3 +192,9 @@ L'heure est interprétée dans le fuseau IANA fourni par l'application.
   refusée, ou `vapidPublicKey` différent de la clé du serveur.
 - **Après un redéploiement, plus de rappels** : utilise Upstash Redis ; sinon, réactive
   les notifications dans l'app pour recréer l'abonnement.
+
+## Import de programme (IA)
+
+Route `POST /api/import-program` : `{ data, mimeType }` (PDF ou photo en base64) ou `{ text }`.
+Variables : `GEMINI_API_KEY` (clé gratuite sur https://aistudio.google.com/apikey), `GEMINI_MODEL` (facultatif, défaut `gemini-flash-latest`, sinon le Flash le plus récent est choisi).
+Limites : 8 imports / heure par IP, 150 / jour.
