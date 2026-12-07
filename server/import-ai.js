@@ -170,7 +170,14 @@ export async function importProgram(body) {
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     console.error(`[import] Gemini ${model} ${response.status}: ${detail.slice(0, 300)}`);
-    throw Object.assign(new Error('L’analyse a échoué. Réessaie, ou colle le texte du programme.'), { status: 502 });
+    let reason = '';
+    try {
+      reason = JSON.parse(detail)?.error?.message || '';
+    } catch {}
+    throw Object.assign(new Error('L’analyse a échoué. Réessaie, ou colle le texte du programme.'), {
+      status: 502,
+      detail: `${model} ${response.status} ${reason}`.slice(0, 240),
+    });
   }
   const payload = await response.json();
   const text = payload?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';

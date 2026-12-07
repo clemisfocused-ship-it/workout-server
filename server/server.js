@@ -655,7 +655,7 @@ async function handleRequest(req, res) {
         const { program, model } = await importProgram(body);
         sendJson(res, 200, { ok: true, program, model });
       } catch (error) {
-        sendJson(res, error.status || 500, { ok: false, message: error.message || 'Import impossible.' });
+        sendJson(res, error.status || 500, { ok: false, message: error.message || 'Import impossible.', detail: error.detail });
       }
       return;
     }
