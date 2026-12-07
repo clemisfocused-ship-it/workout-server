@@ -78,21 +78,31 @@ Extrais-le fidèlement en JSON, en français.
   perSide = true si c'est par côté / par jambe / par bras ; restSec = repos en secondes si indiqué (sinon 90) ; cue = consigne utile très courte si présente, sinon "".
 N'invente pas d'exercices absents du document. Si le document n'est pas un programme d'entraînement, renvoie seances = [].`;
 
-let resolvedModel = '';
+let modelCache = { at: 0, list: [] };
 
-async function pickModel() {
-  if (resolvedModel) return resolvedModel;
-  const response = await fetch(`${API_ROOT}/models?pageSize=200`, { headers: { 'x-goog-api-key': geminiKey() } });
-  if (!response.ok) return preferredModel();
-  const { models = [] } = await response.json();
-  const usable = models
-    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-    .map((m) => m.name.replace(/^models\//, ''))
-    .filter((name) => /flash/.test(name) && !/lite|image|tts|live|audio|thinking|exp|preview/.test(name));
-  if (usable.includes(preferredModel())) return (resolvedModel = preferredModel());
-  usable.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-  return (resolvedModel = usable[0] || preferredModel());
+/** Modèles Flash disponibles avec la clé : le préféré d'abord, puis les plus récents, les « lite » en dernier recours. */
+async function candidateModels() {
+  if (Date.now() - modelCache.at < 6 * 3_600_000 && modelCache.list.length) return modelCache.list;
+  let names = [];
+  try {
+    const response = await fetch(`${API_ROOT}/models?pageSize=200`, { headers: { 'x-goog-api-key': geminiKey() } });
+    if (response.ok) {
+      const { models = [] } = await response.json();
+      names = models
+        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map((m) => m.name.replace(/^models\//, ''))
+        .filter((name) => /flash/.test(name) && !/image|tts|live|audio|thinking|exp|preview/.test(name));
+    }
+  } catch {}
+  const byNewest = (a, b) => b.localeCompare(a, 'en', { numeric: true });
+  const full = names.filter((n) => !/lite/.test(n) && n !== preferredModel()).sort(byNewest);
+  const lite = names.filter((n) => /lite/.test(n) && n !== preferredModel()).sort(byNewest);
+  const list = [preferredModel(), ...full.slice(0, 2), ...lite.slice(0, 1)];
+  modelCache = { at: Date.now(), list };
+  return list;
 }
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function callGemini(model, parts) {
   return fetch(`${API_ROOT}/models/${encodeURIComponent(model)}:generateContent`, {
@@ -159,14 +169,20 @@ export async function importProgram(body) {
     throw Object.assign(new Error('Envoie un PDF, une photo ou du texte.'), { status: 400 });
   }
 
-  let model = await pickModel();
-  let response = await callGemini(model, parts);
-  if (response.status === 404 && model === preferredModel()) {
-    resolvedModel = '';
-    const fallback = await pickModel();
-    if (fallback !== model) response = await callGemini((model = fallback), parts);
+  let model = '';
+  let response = null;
+  for (const candidate of await candidateModels()) {
+    model = candidate;
+    response = await callGemini(model, parts);
+    if (response.ok) break;
+    // Modèle absent, saturé ou quota de ce modèle épuisé : on passe au suivant.
+    if (![404, 429, 500, 503].includes(response.status)) break;
+    if (response.status !== 404) await wait(1200);
   }
   if (response.status === 429) throw Object.assign(new Error('Quota gratuit Google atteint. Réessaie un peu plus tard.'), { status: 429 });
+  if (response.status === 503 || response.status === 500) {
+    throw Object.assign(new Error('Les serveurs de Google sont saturés. Réessaie dans quelques minutes.'), { status: 503 });
+  }
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     console.error(`[import] Gemini ${model} ${response.status}: ${detail.slice(0, 300)}`);
